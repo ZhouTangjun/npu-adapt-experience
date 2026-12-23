@@ -4,3 +4,4 @@
 
 * [Flora Rewarder GDN prefill 的 solve_triangular 路径慢约 19×，改用显式前代](gdn-forward-substitution-for-slow-triangular-solve.md) - 纯 PyTorch GDN 路径从 solve_triangular 切到已有显式前代分支，并限定数值与适用范围。
 * [显式前代后改用 FLA/Triton 近似 GDN，Rewarder prefill 单算子再快 1.41–1.81×](fla-triton-approximate-gdn-kernel.md) - 在已能运行的 Rewarder 纯 PyTorch GDN 路径上启用 FLA/Triton 内核，T=2822/3995 的 GDN 调用由显式前代 21.9/28.7 ms 降到 12.1/20.3 ms，但输出是近似的；300 集分数 298/300 相同，不能当作无损替换。
+* [Rewarder terminal 用 score-prefix 只解一个数字 token，单集 job_s 2.05→1.50 s](terminal-score-prefix-constrained-decoding.md) - terminal 输出格式固定为 Score 加 1–5 一个数字；把 Score 前缀拼入 prompt 并把 lm_head 收窄到五个数字，20 集同口径 job_s 2.05→1.50 s、整数分 20/20 相同；300 集 296/300 同分，但概率并非 full-vocab 等价。
