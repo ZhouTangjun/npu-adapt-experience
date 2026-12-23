@@ -20,7 +20,7 @@ stack_driver: 26.0.rc1
 stack_torch: "2.11.0"
 stack_torch_npu: "2.11.0"
 stack_framework: Transformers 5.22.1; custom npu_quant
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 ## Context
@@ -41,6 +41,7 @@ updated: 2026-12-22
   - 激活用 `npu_dynamic_quant` 做 per-token 动态量化，再走 `npu_quant_matmul`，bias 仍按原语义加回；
   - 两阶段事务化：先在 CPU 预算全部 `(wq, scale)`，再替换模块并释放原 bf16 权重，避免半量化状态。
 - 开关为 `--quant {none,w8a8-mlp}`，**默认 `none`**；当前 terminal 驱动示例未默认传 `--quant`，需显式开启。权重文件不改，关闭后重新加载即可回退；转换后同进程不能热切回 bf16。
+- 开关旁提醒：保持**默认关闭**；单 token 解码的 int8 可能比 bf16 慢（0.73–0.84×），不要直接把这套只量化 MLP 的配置搬到长文本生成或 decode 主导负载。
 
 ## Verification
 
