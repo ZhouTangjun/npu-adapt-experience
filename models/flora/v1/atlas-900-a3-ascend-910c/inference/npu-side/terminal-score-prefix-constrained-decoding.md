@@ -20,7 +20,7 @@ stack_driver: 26.0.rc1
 stack_torch: "2.11.0"
 stack_torch_npu: "2.11.0"
 stack_framework: Transformers 5.22.1
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 ## Context
@@ -42,6 +42,7 @@ updated: 2026-12-22
   2. 只解码 `max_new_tokens=1` 的一个 token；在 `npu_engine.py` 中临时把 lm_head 收窄到五个数字 id，`_greedy_loop` 将五维索引映射回绝对 token id，并在 `finally` 恢复原层。
 - 启用方式：`--format score-prefix`。产线 terminal 调用显式传入该参数；dense/rubric 不传，仍走各自格式。`guided_decoding` 标志保持 false，本方案不是通用 guided decoding。
 - 记录的 `probabilities_source` 为 `prefill tail + narrowed lm_head`，输出记录带 `format` 字段，便于区分两种口径。
+- 开关旁提醒：五个数字上的归一化概率**只适用于这个 terminal 评分口径**；下游若使用连续奖励，必须先做自己的回归。
 
 ## Verification
 
