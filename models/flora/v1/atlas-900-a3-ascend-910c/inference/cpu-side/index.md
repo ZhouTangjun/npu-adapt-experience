@@ -2,4 +2,8 @@
 
 # Concepts
 
-* [标注中间 PNG 无损压缩级别 6→1，128 帧编码 68.26→16.48 s、8 die 端到端 39.95→35.45 min](png-lossless-level-6-to-1-for-intermediate-frames.md) - 中间帧 PNG 马上被读回解码，把 zlib 压缩从 PIL 默认 6 降到无损 1，128 帧编码 68.26→16.48 s、体积仅 +7%；8 die 111 条 39.95→35.45 min 且内容字段一致，但 PNG 字节哈希会变。
+* [某版自研 WGO 评测 IoU/吸附/匹配偏差让 F1 虚高，改归档官方脚本并同时标清四种聚合口径](official-wgo-eval-protocol-and-aggregate-labels.md)
+* [标注中间 PNG 无损压缩级别 6→1，128 帧编码 68.26→16.48 s、8 die 端到端 39.95→35.45 min](png-lossless-level-6-to-1-for-intermediate-frames.md)
+* [Rewarder 预取 prepare 抛异常后仍补投下一集，避免后续任务级联 KeyError](prefetch-future-failure-does-not-cancel-remaining-jobs.md)
+* [Rewarder 多 die 并行选择：整模型放得下时用数据并行提吞吐，PP2×2 仅作 4 相机 rubric 的容量探针](rewarder-parallelism-pipeline-capacity-data-parallel-throughput.md)
+* [Rewarder rubric 的 --no-thinking opt-in：单集 job_s 401→6.2 s，10/10 可解析但仅 7/10 同分](rubric-no-thinking-decode-and-parser-fallback.md)
