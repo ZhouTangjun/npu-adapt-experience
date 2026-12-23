@@ -5,3 +5,4 @@
 * **Creation**: 收录 FlashOCCV2 鱼眼泊车定制版本 [flashoccv2+custom.fisheye.r1](/flashocc/flashoccv2+custom.fisheye.r1/metadata.json) 在 [Atlas 900 A3 / Ascend 910C](/flashocc/flashoccv2+custom.fisheye.r1/atlas-900-a3-ascend-910c/index.md) 的 7 条固定模板经验：训练 CPU 侧 3、训练 NPU 侧 3、推理 CPU 侧 1；推理 NPU 侧暂无独立条目。仅保留经验、metadata 与自动索引。
 * **Added**: 收录 Flora [v1](/flora/v1/metadata.json) 在 [Atlas 900 A3 / Ascend 910C](/flora/v1/atlas-900-a3-ascend-910c/index.md) 的 1 条推理 NPU 侧算子优化经验；其余叶子暂无已发布经验。
 * **Added**: 收录 Flora [v1](/flora/v1/metadata.json) 的 [显式前代后改用 FLA/Triton 近似 GDN，Rewarder prefill 单算子再快 1.41–1.81×](/flora/v1/atlas-900-a3-ascend-910c/inference/npu-side/fla-triton-approximate-gdn-kernel.md) 经验（verified）。
+* **Added**: 收录 Flora [v1](/flora/v1/metadata.json) 的 [Rewarder dense 开启 W8A8 后 5/5 输出漂移，过程奖励保持 bf16、不要沿用 terminal 量化](/flora/v1/atlas-900-a3-ascend-910c/inference/npu-side/dense-reward-w8a8-output-drift-keep-bf16.md) 经验（reproduced）。
