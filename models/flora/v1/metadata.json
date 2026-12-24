@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "model": {
     "slug": "flora",
     "name": "Flora"
@@ -13,22 +13,7 @@
   },
   "targets": {
     "atlas-900-a3-ascend-910c": {
-      "display": "Atlas 900 A3 SuperPoD / Ascend 910C",
-      "documents": {
-        "training": {
-          "cpu-side": [],
-          "npu-side": []
-        },
-        "inference": {
-          "cpu-side": [
-            "atlas-900-a3-ascend-910c/inference/cpu-side/session-residency-two-stage-annotation-pipeline.md"
-          ],
-          "npu-side": [
-            "atlas-900-a3-ascend-910c/inference/npu-side/gdn-forward-substitution-for-slow-triangular-solve.md",
-            "atlas-900-a3-ascend-910c/inference/npu-side/fla-triton-approximate-gdn-kernel.md"
-          ]
-        }
-      }
+      "display": "Atlas 900 A3 SuperPoD / Ascend 910C"
     }
   }
 }

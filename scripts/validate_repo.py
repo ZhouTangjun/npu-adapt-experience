@@ -10,7 +10,7 @@ import re
 import sys
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import unquote
 
 STACK_KEYS = ("npu", "os", "python", "cann", "driver", "torch", "torch_npu", "framework")
@@ -146,24 +146,91 @@ HIDDEN_LINK_PATTERNS = (
     ("angle-bracket autolink", re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]+>")),
     ("raw HTML link/embed tag", re.compile(r"(?i)<\s*/?\s*(?:a|img|iframe|object|embed|form|link|meta|base|svg|video|audio|source|script)\b[^>]*>")),
 )
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+_CODE_SPAN_RE = re.compile(r"(`+)(.+?)\1")
+_INLINE_OPEN_RE = re.compile(r"!?\[[^\]\n]*\]\(")
+_REF_DEF_RE = re.compile(r"^[ ]{0,3}\[([^\]\n]+)\]:[ \t]*(.*)$")
+_SKIP_LINK_PREFIXES = ("http://", "https://", "mailto:", "#")
+_TITLE_OPENERS = "\"'("
+
+
+def _strip_code_spans(line: str) -> str:
+    return _CODE_SPAN_RE.sub("", line)
+
+
+def _code_span_end(line: str, index: int) -> int | None:
+    if index >= len(line) or line[index] != "`":
+        return None
+    match = _CODE_SPAN_RE.match(line, index)
+    return None if match is None else match.end()
+
+
+def _strip_html_comments(line: str, in_comment: bool) -> tuple[str, bool]:
+    """Drop <!-- ... --> regions. Code spans stay literal unless a comment is already open."""
+    parts: list[str] = []
+    index = 0
+    length = len(line)
+    while index < length:
+        if in_comment:
+            end = line.find("-->", index)
+            if end == -1:
+                return "".join(parts), True
+            in_comment = False
+            index = end + 3
+            continue
+        span_end = _code_span_end(line, index)
+        if span_end is not None:
+            parts.append(line[index:span_end])
+            index = span_end
+            continue
+        if line.startswith("<!--", index):
+            in_comment = True
+            index += 4
+            continue
+        parts.append(line[index])
+        index += 1
+    return "".join(parts), in_comment
+
+
+def iter_visible_markdown(
+    text: str,
+    *,
+    hide_html_comments: bool = True,
+    strip_code_spans: bool = True,
+) -> Iterator[str]:
+    """Yield prose lines outside fenced code blocks.
+
+    Opening and closing fences must use the same character. A closer counts only
+    when its marker startswith the opener, so it is at least as long. HTML
+    comments may span lines; text on the same line before and after a comment is
+    kept. Inline code spans are removed when strip_code_spans is set.
+    """
+    fence: str | None = None
+    in_comment = False
+    for line in text.splitlines():
+        if not in_comment:
+            marker_match = _FENCE_RE.match(line)
+            if marker_match:
+                marker = marker_match.group(1)
+                if fence is None:
+                    fence = marker[0] * len(marker)
+                elif marker.startswith(fence):
+                    fence = None
+                continue
+            if fence is not None:
+                continue
+        if hide_html_comments:
+            line, in_comment = _strip_html_comments(line, in_comment)
+        if strip_code_spans:
+            line = _strip_code_spans(line)
+        if line:
+            yield line
 
 
 def check_hidden_links(body: str) -> list[str]:
     """Reject rendered link/image syntax in experience prose; code examples are ignored."""
     problems: list[str] = []
-    fence: str | None = None
-    for line in body.splitlines():
-        marker_match = re.match(r"^\s*(`{3,}|~{3,})", line)
-        if marker_match:
-            marker = marker_match.group(1)
-            if fence is None:
-                fence = marker[0] * len(marker)
-            elif marker.startswith(fence):
-                fence = None
-            continue
-        if fence is not None:
-            continue
-        prose = re.sub(r"(`+)(.+?)\1", "", line)
+    for prose in iter_visible_markdown(body, hide_html_comments=False):
         for description, pattern in HIDDEN_LINK_PATTERNS:
             if pattern.search(prose):
                 problems.append(f"hidden hyperlink is forbidden in Experience body: {description}")
@@ -216,11 +283,8 @@ def check_experience(path: Path, root: Path, version_dir: Path, target: str, sta
         except ValueError:
             errs.append(f"{label}: updated is not a real date")
     headings: list[str] = []
-    in_fence = False
-    for line in body.splitlines():
-        if line.strip().startswith("```"):
-            in_fence = not in_fence
-        elif not in_fence and line.startswith("## "):
+    for line in iter_visible_markdown(body, strip_code_spans=False):
+        if line.startswith("## "):
             headings.append(line[3:].strip())
     if headings != SECTIONS:
         errs.append(f"{label}: headings must be exactly {SECTIONS} in order; got {headings}")
@@ -231,37 +295,181 @@ def check_experience(path: Path, root: Path, version_dir: Path, target: str, sta
     return errs
 
 
+def _skip_ws(text: str, index: int) -> int:
+    while index < len(text) and text[index] in " \t":
+        index += 1
+    return index
+
+
+def _parse_angle_dest(text: str, index: int) -> tuple[str, int] | None:
+    chars: list[str] = []
+    cursor = index + 1
+    while cursor < len(text):
+        char = text[cursor]
+        if char == "\\" and cursor + 1 < len(text):
+            chars.append("\\")
+            chars.append(text[cursor + 1])
+            cursor += 2
+            continue
+        if char == ">":
+            return "".join(chars), cursor + 1
+        if char == "<":
+            return None
+        chars.append(char)
+        cursor += 1
+    return None
+
+
+def _parse_bare_dest(text: str, index: int) -> tuple[str, int] | None:
+    """CommonMark bare destination: no spaces, parentheses only when balanced or escaped."""
+    chars: list[str] = []
+    depth = 0
+    cursor = index
+    while cursor < len(text):
+        char = text[cursor]
+        if char in " \t" or ord(char) < 32:
+            break
+        if char == "\\" and cursor + 1 < len(text):
+            chars.append("\\")
+            chars.append(text[cursor + 1])
+            cursor += 2
+            continue
+        if char == "(":
+            depth += 1
+            chars.append(char)
+        elif char == ")":
+            if depth == 0:
+                break
+            depth -= 1
+            chars.append(char)
+        else:
+            chars.append(char)
+        cursor += 1
+    if not chars or depth != 0:
+        return None
+    return "".join(chars), cursor
+
+
+def _parse_destination(text: str, index: int) -> tuple[str, int] | None:
+    index = _skip_ws(text, index)
+    if index >= len(text):
+        return None
+    if text[index] == "<":
+        return _parse_angle_dest(text, index)
+    if text[index] == ")":
+        return "", index
+    return _parse_bare_dest(text, index)
+
+
+def _parse_title(text: str, index: int) -> int | None:
+    closer = ")" if text[index] == "(" else text[index]
+    cursor = index + 1
+    while cursor < len(text):
+        if text[cursor] == "\\" and cursor + 1 < len(text):
+            cursor += 2
+            continue
+        if text[cursor] == closer:
+            return cursor + 1
+        cursor += 1
+    return None
+
+
+def _read_dest_and_title(text: str, index: int) -> tuple[str, int] | None:
+    """Parse a destination plus an optional quoted or parenthesized title."""
+    parsed = _parse_destination(text, index)
+    if parsed is None:
+        return None
+    dest, cursor = parsed
+    after_ws = _skip_ws(text, cursor)
+    if after_ws < len(text) and text[after_ws] in _TITLE_OPENERS and after_ws > cursor:
+        title_end = _parse_title(text, after_ws)
+        if title_end is None:
+            return None
+        return dest, title_end
+    return dest, after_ws
+
+
+def _parse_inline_link(text: str, index: int) -> tuple[str, int] | None:
+    parsed = _read_dest_and_title(text, index)
+    if parsed is None:
+        return None
+    dest, cursor = parsed
+    cursor = _skip_ws(text, cursor)
+    if cursor >= len(text) or text[cursor] != ")":
+        return None
+    return dest, cursor + 1
+
+
+def _inline_destinations(line: str) -> list[str]:
+    destinations: list[str] = []
+    pos = 0
+    while True:
+        match = _INLINE_OPEN_RE.search(line, pos)
+        if match is None:
+            return destinations
+        parsed = _parse_inline_link(line, match.end())
+        if parsed is None:
+            pos = match.end()
+            continue
+        dest, end = parsed
+        destinations.append(dest)
+        pos = end
+
+
+def _reference_destination(line: str) -> str | None:
+    """Return a reference definition's destination, or None when the line is not one.
+
+    The label may use any case (CommonMark compares labels case-insensitively).
+    At most three leading spaces are allowed. A colon in ordinary prose does not
+    match: after the label there must be a real destination and an optional title.
+    """
+    match = _REF_DEF_RE.match(line)
+    if match is None:
+        return None
+    label = match.group(1)
+    if "[" in label or len(label) > 999 or not " ".join(label.split()).casefold():
+        return None
+    parsed = _read_dest_and_title(match.group(2), 0)
+    if parsed is None:
+        return None
+    dest, cursor = parsed
+    if _skip_ws(match.group(2), cursor) != len(match.group(2)):
+        return None
+    return dest
+
+
+def _local_link_problem(source: Path, root: Path, raw_dest: str) -> str | None:
+    if raw_dest.startswith(_SKIP_LINK_PREFIXES):
+        return None
+    dest = unquote(raw_dest.split("#", 1)[0].split("?", 1)[0])
+    if not dest:
+        return None
+    if source.is_relative_to(root / "models") and dest.startswith("/"):
+        candidate = root / "models" / dest.lstrip("/")
+    else:
+        candidate = source.parent / dest
+    if candidate.exists():
+        return None
+    return f"{display(source, root)}: broken local link '{raw_dest}'"
+
+
 def check_links(root: Path) -> list[str]:
     errors: list[str] = []
-    regex = re.compile(r"!?\[[^\]]*\]\(([^)]+)\)")
     skip = {".git", "__pycache__", ".venv", "node_modules"}
     for source in sorted(root.rglob("*.md")):
         if any(part in skip for part in source.parts):
             continue
-        fence: str | None = None
-        for line in source.read_text(encoding="utf-8").splitlines():
-            m = re.match(r"^\s*(`{3,}|~{3,})", line)
-            if m:
-                marker = m.group(1)
-                if fence is None:
-                    fence = marker[0] * len(marker)
-                elif marker.startswith(fence):
-                    fence = None
+        for line in iter_visible_markdown(source.read_text(encoding="utf-8")):
+            for raw in _inline_destinations(line):
+                problem = _local_link_problem(source, root, raw)
+                if problem:
+                    errors.append(problem)
+            raw = _reference_destination(line)
+            if raw is None:
                 continue
-            if fence:
-                continue
-            for raw in regex.findall(re.sub(r"(`+)(.+?)\1", "", line)):
-                if raw.startswith(("http://", "https://", "mailto:", "#")):
-                    continue
-                dest = unquote(raw.split("#", 1)[0].split("?", 1)[0])
-                if not dest:
-                    continue
-                if source.is_relative_to(root / "models") and dest.startswith("/"):
-                    candidate = root / "models" / dest.lstrip("/")
-                else:
-                    candidate = source.parent / dest
-                if not candidate.exists():
-                    errors.append(f"{display(source, root)}: broken local link '{raw}'")
+            problem = _local_link_problem(source, root, raw)
+            if problem:
+                errors.append(problem)
     return errors
 
 
@@ -285,14 +493,6 @@ def check_okf(root: Path) -> list[str]:
                 errs.append(f"{label}: non-root index.md must not have front matter")
             if not body.strip():
                 errs.append(f"{label}: index.md body is empty")
-        elif p.name == "log.md":
-            if fm is not None:
-                errs.append(f"{label}: log.md must not have front matter")
-            dates = [m.group(1).strip() for line in text.splitlines() if (m := re.match(r"^##\s+(.*)$", line))]
-            if any(not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) for d in dates):
-                errs.append(f"{label}: log date heading is not YYYY-MM-DD")
-            elif dates != sorted(dates, reverse=True):
-                errs.append(f"{label}: log date sections must be newest-first")
         else:
             fields = parse_frontmatter(fm) if fm is not None else {}
             if not meaningful(fields.get("type")):
@@ -337,10 +537,9 @@ def validate_repo(root: str | os.PathLike[str]) -> list[str]:
     models = root_path / "models"
     if not models.is_dir():
         return errs + ["models/: missing OKF bundle root"]
-    for name in ("index.md", "log.md"):
-        if not (models / name).is_file():
-            errs.append(f"models/{name}: missing")
-    allowed_root = {"index.md", "log.md"}
+    if not (models / "index.md").is_file():
+        errs.append("models/index.md: missing")
+    allowed_root = {"index.md"}
     for p in models.iterdir():
         if p.is_file() and p.name not in allowed_root:
             errs.append(f"{display(p, root_path)}: unexpected file at bundle root")
@@ -377,8 +576,8 @@ def validate_repo(root: str | os.PathLike[str]) -> list[str]:
             if not isinstance(meta, dict) or set(meta) != {"schema_version", "model", "version", "targets"}:
                 errs.append(f"{prefix}/metadata.json: top-level keys must be schema_version, model, version, targets")
                 continue
-            if meta.get("schema_version") != 1:
-                errs.append(f"{prefix}/metadata.json: schema_version must be 1")
+            if meta.get("schema_version") != 2:
+                errs.append(f"{prefix}/metadata.json: schema_version must be 2")
             model = meta.get("model")
             if not isinstance(model, dict) or set(model) != {"slug", "name"} or model.get("slug") != model_dir.name or not meaningful(model.get("name")):
                 errs.append(f"{prefix}/metadata.json: invalid model object")
@@ -416,18 +615,13 @@ def validate_repo(root: str | os.PathLike[str]) -> list[str]:
             for p in sorted(version_dir.iterdir()):
                 if p.is_file() and p.name not in {"metadata.json", "index.md"}:
                     errs.append(f"{display(p, root_path)}: unexpected version-level file (profiles/reports are not allowed)")
-            expected: dict[str, tuple[str, str, str]] = {}
             for tname, tdata in targets.items():
                 tprefix = f"{prefix}/metadata.json: targets.{tname}"
                 if not TARGET_RE.fullmatch(tname) or tname not in {p.name for p in target_dirs}:
                     errs.append(f"{tprefix}: invalid or missing target directory")
                     continue
-                if not isinstance(tdata, dict) or set(tdata) != {"display", "documents"} or not meaningful(tdata.get("display")):
-                    errs.append(f"{tprefix}: must contain only display and documents")
-                    continue
-                docs = tdata.get("documents")
-                if not isinstance(docs, dict) or set(docs) != set(STAGES):
-                    errs.append(f"{tprefix}.documents: must contain training and inference")
+                if not isinstance(tdata, dict) or set(tdata) != {"display"} or not meaningful(tdata.get("display")):
+                    errs.append(f"{tprefix}: must contain only display")
                     continue
                 tdir = version_dir / tname
                 if not (tdir / "index.md").is_file():
@@ -436,36 +630,21 @@ def validate_repo(root: str | os.PathLike[str]) -> list[str]:
                     if p.name not in {"index.md", *STAGES}:
                         errs.append(f"{display(p, root_path)}: unexpected target-level artifact")
                 for stage in STAGES:
-                    if not isinstance(docs.get(stage), dict) or set(docs.get(stage) or {}) != set(SIDES):
-                        errs.append(f"{tprefix}.documents.{stage}: must contain cpu-side and npu-side arrays")
-                        continue
                     for side in SIDES:
-                        items = docs[stage][side]
-                        if not isinstance(items, list):
-                            errs.append(f"{tprefix}.documents.{stage}.{side}: must be an array")
-                            continue
                         leaf = tdir / stage / side
                         if not (leaf / "index.md").is_file():
                             errs.append(f"{display(leaf, root_path)}/index.md: missing")
-                        for item in items:
-                            rel = safe_rel(item)
-                            if rel is None or not rel.startswith(f"{tname}/{stage}/{side}/") or not rel.endswith(".md"):
-                                errs.append(f"{tprefix}.documents.{stage}.{side}: invalid path {item!r}")
-                                continue
-                            if rel in expected:
-                                errs.append(f"{tprefix}: duplicate document {rel}")
-                                continue
-                            expected[rel] = (tname, stage, side)
-            actual = {p.relative_to(version_dir).as_posix() for p in version_dir.rglob("*.md") if p.name != "index.md"}
-            registered = set(expected)
-            for rel in sorted(actual - registered):
-                errs.append(f"{prefix}/{rel}: concept not registered (or obsolete Profile/Case/Report document)")
-            for rel, (tname, stage, side) in expected.items():
-                p = version_dir / rel
-                if not p.is_file():
-                    errs.append(f"{prefix}/{rel}: registered document missing")
-                else:
-                    errs.extend(check_experience(p, root_path, version_dir, tname, stage, side))
+            actual = sorted(p.relative_to(version_dir).as_posix() for p in version_dir.rglob("*.md") if p.name != "index.md")
+            for rel in actual:
+                parts = Path(rel).parts
+                if len(parts) != 4:
+                    errs.append(f"{prefix}/{rel}: unexpected experience path (expected <target>/<stage>/<side>/<slug>.md)")
+                    continue
+                tname, stage, side, _name = parts
+                if tname not in targets or stage not in STAGES or side not in SIDES:
+                    errs.append(f"{prefix}/{rel}: unexpected experience path (expected <target>/<stage>/<side>/<slug>.md)")
+                    continue
+                errs.extend(check_experience(version_dir / rel, root_path, version_dir, tname, stage, side))
     errs.extend(check_okf(root_path))
     errs.extend(check_links(root_path))
     errs.extend(check_public_boundary(root_path))
@@ -487,14 +666,20 @@ def collect_stats(root: str | os.PathLike[str]) -> dict[str, int]:
             stats["versions"] += 1
             try:
                 meta = json.loads(mp.read_text(encoding="utf-8"))
-                for _, tdata in meta.get("targets", {}).items():
+                for tname in meta.get("targets", {}):
+                    tdir = vd / tname
+                    if not tdir.is_dir():
+                        continue
                     stats["targets"] += 1
                     for stage in STAGES:
                         for side in SIDES:
-                            items = tdata["documents"][stage][side]
-                            stats["experiences"] += len(items)
-                            stats[stage] += len(items)
-            except (OSError, UnicodeError, json.JSONDecodeError, KeyError, TypeError):
+                            leaf = tdir / stage / side
+                            if not leaf.is_dir():
+                                continue
+                            count = sum(1 for p in leaf.glob("*.md") if p.is_file() and p.name != "index.md")
+                            stats["experiences"] += count
+                            stats[stage] += count
+            except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
                 continue
     return stats
 

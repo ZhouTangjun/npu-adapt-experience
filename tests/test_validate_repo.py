@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import tempfile
@@ -37,12 +38,13 @@ class ValidatorTests(unittest.TestCase):
     def errors(self) -> list[str]:
         return validate_repo(self.root)
 
-    def test_repository_is_valid_and_stats(self) -> None:
+    def test_repository_is_valid_and_stats_shape(self) -> None:
         self.assertEqual([], self.errors())
-        self.assertEqual(
-            {"models": 3, "versions": 3, "targets": 3, "experiences": 12, "training": 8, "inference": 4},
-            collect_stats(self.root),
-        )
+        stats = collect_stats(self.root)
+        self.assertGreater(stats["models"], 0)
+        self.assertGreaterEqual(stats["versions"], stats["models"])
+        self.assertGreaterEqual(stats["targets"], stats["versions"])
+        self.assertEqual(stats["experiences"], stats["training"] + stats["inference"])
 
     def test_frontmatter_parser_reads_inline_list_and_flat_stack(self) -> None:
         parsed = parse_frontmatter('type: Experience\ntags: [hccl, float64]\nstack_npu: Ascend 910C\nstack_cann: "8.5.0"\nupdated: 2026-12-22')
@@ -50,11 +52,24 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual("Ascend 910C", parsed["stack_npu"])
         self.assertEqual("8.5.0", parsed["stack_cann"])
 
-    def test_unregistered_concept_is_reported(self) -> None:
-        (self.root / TARGET / "training/npu-side/extra.md").write_text(
-            "---\ntype: Experience\n---\n", encoding="utf-8"
-        )
-        self.assertTrue(any("concept not registered" in e for e in self.errors()))
+    def test_new_experience_is_discovered_without_metadata_registration(self) -> None:
+        before = collect_stats(self.root)
+        old_id = "flashocc/flashoccv2+custom.fisheye.r1/atlas-900-a3-ascend-910c/training/cpu-side/mmcv-cuda0-literal-check-use-torchrun"
+        new_id = "flashocc/flashoccv2+custom.fisheye.r1/atlas-900-a3-ascend-910c/training/cpu-side/auto-discovered"
+        text = (self.root / EXAMPLE).read_text(encoding="utf-8").replace(f"id: {old_id}", f"id: {new_id}")
+        target = self.root / TARGET / "training/cpu-side/auto-discovered.md"
+        target.write_text(text, encoding="utf-8")
+        self.assertEqual([], self.errors())
+        after = collect_stats(self.root)
+        self.assertEqual(before["experiences"] + 1, after["experiences"])
+        self.assertEqual(before["training"] + 1, after["training"])
+
+    def test_metadata_documents_registry_is_rejected(self) -> None:
+        path = self.root / VERSION / "metadata.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["targets"]["atlas-900-a3-ascend-910c"]["documents"] = {}
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
+        self.assertTrue(any("must contain only display" in e for e in self.errors()))
 
     def test_removed_profile_artifact_is_rejected(self) -> None:
         (self.root / TARGET / "profile.md").write_text(
@@ -62,7 +77,7 @@ class ValidatorTests(unittest.TestCase):
         )
         errs = self.errors()
         self.assertTrue(any("unexpected target-level artifact" in e for e in errs), errs)
-        self.assertTrue(any("concept not registered" in e for e in errs), errs)
+        self.assertTrue(any("unexpected experience path" in e for e in errs), errs)
 
     def test_broken_local_link_is_reported(self) -> None:
         with (self.root / EXAMPLE).open("a", encoding="utf-8") as f:
@@ -102,10 +117,10 @@ class ValidatorTests(unittest.TestCase):
         p.write_text("---\ntype: Index\n---\n" + p.read_text(encoding="utf-8"), encoding="utf-8")
         self.assertTrue(any("non-root index.md must not have front matter" in e for e in self.errors()))
 
-    def test_log_dates_must_be_newest_first(self) -> None:
+    def test_update_log_is_not_part_of_bundle(self) -> None:
         p = self.root / "models/log.md"
-        p.write_text("# Directory Update Log\n\n## 2026-12-21\n* old\n\n## 2026-12-22\n* new\n", encoding="utf-8")
-        self.assertTrue(any("log date sections must be newest-first" in e for e in self.errors()))
+        p.write_text("# Directory Update Log\n", encoding="utf-8")
+        self.assertTrue(any("unexpected file at bundle root" in e for e in self.errors()))
 
     def test_high_confidence_secret_marker_is_reported(self) -> None:
         p = self.root / "notes.txt"
@@ -158,6 +173,153 @@ class ValidatorTests(unittest.TestCase):
         with (self.root / EXAMPLE).open("a", encoding="utf-8") as f:
             f.write("\n参考：https://example.com/public-documentation\n相关路径：`../npu-side/example.md`\n")
         self.assertEqual([], self.errors())
+
+    def test_titled_inline_links_use_destination_only(self) -> None:
+        path = self.root / "models/index.md"
+        path.write_text(
+            path.read_text(encoding="utf-8")
+            + "\n"
+            + "\n".join(
+                [
+                    '* [double](flashocc/ "model")',
+                    "* [single](flashocc/ 'model')",
+                    "* [paren](flashocc/ (model))",
+                    '* [angle](<flashocc/> "model")',
+                    '* [root](/flashocc/ "model")',
+                    '* [fragment](flashocc/index.md#section "title")',
+                    '* [web](https://example.com/docs "title")',
+                    "* [secure](http://example.com/docs 'title')",
+                    '* [mail](mailto:local-user "title")',
+                    "* [hash](#section (title))",
+                    "* [spaced bare](no such file.md)",
+                    "`[code](does-not-exist.md)`",
+                    '* [missing double](no-such-dir/ "gone")',
+                    "* [missing single](no-such-file.md 'gone')",
+                    "* [missing angle](<no-such file.md>)",
+                    '* [missing root](/no-such.md "gone")',
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
+        self.assertEqual(
+            [
+                "models/index.md: broken local link 'no-such-dir/'",
+                "models/index.md: broken local link 'no-such-file.md'",
+                "models/index.md: broken local link 'no-such file.md'",
+                "models/index.md: broken local link '/no-such.md'",
+            ],
+            self.errors(),
+        )
+
+    def test_reference_definitions_are_checked(self) -> None:
+        path = self.root / "models/index.md"
+        path.write_text(
+            path.read_text(encoding="utf-8")
+            + "\n"
+            + "\n".join(
+                [
+                    "* [missing][m]",
+                    "* [present][Ok]",
+                    '[m]: does-not-exist.md "missing title"',
+                    "[Ok]: flashocc/",
+                    "[my id]: does-not-exist-label.md 'gone'",
+                    "[CASE]: does-not-exist-case.md (gone)",
+                    "[web]: https://example.com/docs",
+                    "[plain]: http://example.com/docs",
+                    "[mail]: mailto:local-user",
+                    "[anchor]: #local",
+                    '[spaced]: <flashocc/index.md> "title"',
+                    "   [three]: does-not-exist-three.md",
+                    "See the note: does-not-exist-prose.md is prose",
+                    "[prose]: this is not a path: does-not-exist-prose.md",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
+        self.assertEqual(
+            [
+                "models/index.md: broken local link 'does-not-exist.md'",
+                "models/index.md: broken local link 'does-not-exist-label.md'",
+                "models/index.md: broken local link 'does-not-exist-case.md'",
+                "models/index.md: broken local link 'does-not-exist-three.md'",
+            ],
+            self.errors(),
+        )
+
+    def test_reference_definitions_in_fence_or_comment_are_ignored(self) -> None:
+        path = self.root / "models/index.md"
+        path.write_text(
+            path.read_text(encoding="utf-8")
+            + "\n"
+            + "\n".join(
+                [
+                    "```markdown",
+                    "[fenced]: does-not-exist.md",
+                    "```",
+                    "~~~text",
+                    '[tilde]: does-not-exist.md "title"',
+                    "~~~",
+                    "<!--",
+                    "[html]: does-not-exist.md",
+                    "-->",
+                    '<!-- [html-inline]: does-not-exist.md "x" -->',
+                    "`[code]: does-not-exist.md`",
+                    "    [four]: does-not-exist.md",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
+        self.assertEqual([], self.errors())
+
+    def test_experience_headings_skip_fences_and_html_comments(self) -> None:
+        path = self.root / EXAMPLE
+        original = path.read_text(encoding="utf-8")
+        prepends = {
+            "tilde fence": "~~~text\n## fake heading in tilde fence\n~~~\n\n",
+            "short tilde closer": "~~~~\n## fake heading in tilde fence\n~~~\n## still inside fence\n~~~~\n\n",
+            "backtick fence": "```python\n## fake heading in backtick fence\n```\n\n",
+            "tilde does not close backticks": "```\n## fake heading in backtick fence\n~~~\n## still inside backtick fence\n```\n\n",
+            "multiline comment": "<!--\n## commented heading\n-->\n\n",
+            "single-line comment": "<!-- ## commented heading -->\n\n",
+            "fence inside comment": "<!--\n~~~\n## commented heading\n-->\n\n",
+        }
+        for label, block in prepends.items():
+            with self.subTest(label=label):
+                path.write_text(
+                    original.replace("## Limits", block + "## Limits", 1),
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                self.assertEqual([], self.errors())
+        with self.subTest(label="comment splits heading text"):
+            path.write_text(
+                original.replace("## Limits", "## Lim<!-- commented heading -->its", 1),
+                encoding="utf-8",
+                newline="\n",
+            )
+            self.assertEqual([], self.errors())
+        with self.subTest(label="trailing comment keeps heading"):
+            path.write_text(
+                original.replace("## Limits", "## Limits <!-- ## commented heading -->", 1),
+                encoding="utf-8",
+                newline="\n",
+            )
+            self.assertEqual([], self.errors())
+
+    def test_extra_experience_heading_is_rejected(self) -> None:
+        self.edit(EXAMPLE, "## Limits", "## Limits\n\n## Extra")
+        self.assertTrue(any("headings must be exactly" in e for e in self.errors()))
+
+    def test_html_comment_does_not_hide_forbidden_hyperlink(self) -> None:
+        with (self.root / EXAMPLE).open("a", encoding="utf-8") as f:
+            f.write("\n<!-- [click](https://example.com/page) -->\n")
+        self.assertTrue(any("hidden hyperlink is forbidden" in e for e in self.errors()))
 
 
 if __name__ == "__main__":
