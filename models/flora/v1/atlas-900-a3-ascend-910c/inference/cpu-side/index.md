@@ -2,4 +2,13 @@
 
 # Concepts
 
-* [Rewarder 并行脚本覆盖外层设备选择，DEV_BASE/LIST 已让首轮运行可用但驱动与补跑仍未统一](child-launchers-overwrite-device-visibility.md) - 子进程写死 ASCEND_RT_VISIBLE_DEVICES=0..N−1 会覆盖外层排除坏 die 的设置；新增 FLORA_DEV_BASE/FLORA_DEV_LIST 后 base=1 或列表 0,2..7 的 7 副本达到 111/111、零补跑。但生产驱动与补跑仍不传/不认这些变量，暂为 draft。
+* [Rewarder 并行脚本覆盖外层设备选择，DEV_BASE/LIST 已串联主启动、驱动与补跑（合成回归通过、待 NPU 全链路复跑）](child-launchers-overwrite-device-visibility.md)
+* [Captioner 内存帧直传跳过临时 PNG 往返，静态 4+4 非同窗观测 30.12→27.32 min](in-memory-frames-bypass-intermediate-png.md)
+* [Rewarder dense 20 条按历史任务成本做 LPT 分片，离线 makespan 317.4→250.1 s、实测 wall 247 s](lpt-cost-aware-sharding-for-rewarder-batches.md)
+* [某版自研 WGO 评测 IoU/吸附/匹配偏差让 F1 虚高，改归档官方脚本并同时标清四种聚合口径](official-wgo-eval-protocol-and-aggregate-labels.md)
+* [标注中间 PNG 无损压缩级别 6→1，128 帧编码 68.26→16.48 s、8 die 端到端 39.95→35.45 min](png-lossless-level-6-to-1-for-intermediate-frames.md)
+* [Rewarder 预取 prepare 抛异常后仍补投下一集，避免后续任务级联 KeyError](prefetch-future-failure-does-not-cancel-remaining-jobs.md)
+* [Captioner 角色从静态分片改为队列深度反馈双向调度，276.0→81.3 min 但 die 数从 3 变 4](queue-depth-feedback-dynamic-role-scheduling.md)
+* [Rewarder 多 die 并行选择：整模型放得下时用数据并行提吞吐，PP2×2 仅作 4 相机 rubric 的容量探针](rewarder-parallelism-pipeline-capacity-data-parallel-throughput.md)
+* [Rewarder rubric 的 --no-thinking opt-in：单集 job_s 401→6.2 s，10/10 可解析但仅 7/10 同分](rubric-no-thinking-decode-and-parser-fallback.md)
+* [Captioner 错峰角色切换限制并发加载，8 die 从 35.45 降到 28.75 min，但收益不能全归错峰](stagger-captioner-role-switches-with-max-caption-dies.md)
