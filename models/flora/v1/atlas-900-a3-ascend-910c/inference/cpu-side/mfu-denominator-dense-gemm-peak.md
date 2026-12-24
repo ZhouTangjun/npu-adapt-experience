@@ -2,8 +2,8 @@
 type: Experience
 kind: fix
 id: flora/v1/atlas-900-a3-ascend-910c/inference/cpu-side/mfu-denominator-dense-gemm-peak
-title: MFU 分母误用 prefill 形状峰值 337 TFLOPS，改实测稠密 GEMM 319.3 后 terminal 为 26.6%
-summary: 旧报告把 prefill M=4096 的单个 in_proj_qkv 算子测值 337 TFLOPS 当作本卡 GEMM 峰值；实测 bf16 稠密 GEMM 8192³=295.4、16384³=319.3，采用最高中位 319.3 作代理分母，terminal MFU 由 25.2% 改为 26.6%。这是归一化纠正，不是性能提升，工具链仍有旧值故 draft。
+title: MFU 分母误用 prefill 形状峰值 337 TFLOPS，改实测稠密 GEMM 319.3 后 terminal 为 26.6%；工具与报告已同步，逐次基准仍缺
+summary: 旧报告把 prefill M=4096 的单个 in_proj_qkv 算子测值 337 TFLOPS 当作本卡 GEMM 峰值；实测 bf16 稠密 GEMM 8192³=295.4、16384³=319.3，采用最高中位 319.3 作代理分母，terminal MFU 由 25.2% 改为 26.6%。2026-12-24 已同步三份采集器默认值、全部派生的 terminal/rubric 指标 JSON 及当前报告，交付机检的 MFU 两项 PASS；原始逐次基准日志、迭代次数与 wall 1 s 差异仍未补齐，故保持 draft。
 model: flora
 version: v1
 target: atlas-900-a3-ascend-910c
@@ -20,7 +20,7 @@ stack_driver: 26.0.rc1
 stack_torch: "2.11.0"
 stack_torch_npu: "2.11.0"
 stack_framework: Transformers 5.22.1
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 ## Context
@@ -37,19 +37,25 @@ updated: 2026-12-23
 
 ## Change
 
-- 报告的 §1.6、§4.6.2 与后续标注线指标把 MFU 分母从 337 改为实测稠密 GEMM 最高中位 **319.3 TFLOPS**，terminal/rubric 主报改为 26.6% / 1.5%，并把 8192³ 口径的 28.7% 作为附表。**只是报告文字把 R13 标为已关闭**；机器可读产物/生成脚本未闭环。
+- **报告整改（上一轮）**：最终报告 §1.6、§4.6.2 与后续标注线指标把 MFU 分母从 337 改为实测稠密 GEMM 最高中位 **319.3 TFLOPS**，terminal/rubric 主报改为 26.6% / 1.5%，并把 8192³ 口径的 28.7% 作为附表。
+- **工具链与产物整改（2026-12-24 完成）**：三份同内容 `collect_metrics.py`（适配工具、性能报告工具、rewarder evidence 工具）的默认 `--peak-tflops` 从 337.0 改为 **319.3**，示例同步；帮助文字从“8192³ GEMM”改为“最高实测 bf16 稠密 GEMM 中位 16384³=319.3；8192³=295.4”，并注明不是 prefill 单算子峰值。
+- 全部派生的 `metrics_terminal.json` 改为 `peak_tflops_ref=319.3`、`mfu_per_die_vs_measured_peak=0.266`；历史 `_metrics2` 是另一种 schema，原把聚合 TFLOPS/单 die 峰值错算为 0.988，现按 `(332.9/4)/319.3` 重算为 0.261。全部派生的 `metrics_rubric.json` 改为 `319.3` 与 `0.015`。这些是修正派生值，不修改原始 `peak.json`/输出 JSONL。
+- 活跃的 `report/performance/README.md` 与 `Rewarder性能数据报告.md` 的 MFU headline、验收表和口径方法改为 26.6%/1.5%、319.3；`CHANGES.md §30` 加更正说明并改值。12-08 的待办审计文档保留当时状态，并在当前交付包的口径对账文件加“MFU 两项现已完成”的复核注记。
 - 回退/使用建议：所有引用必须写明“相对自测 bf16 稠密 GEMM 代理峰值、估算稠密 FLOPs / 端到端 wall”，不能泛称“本卡真实 MFU”。
-- 这次只改了报告文字与部分派生产物；原生成脚本/旧 JSON/旧交付副本尚未全部同步，故不能把它当作已完整部署的度量修复。
 
 ## Verification
 
 - `peak.json` 可复核到三个形状中位：8192³ 295.4、4096³ 302.3、16384³ 319.3 TFLOPS；原始 16384³ 记录 `iters=10`，而补采记录文字称三形状计时30次，未找到逐次原始日志/基准脚本，需补齐。
-- terminal 原始输入/输出为 300 条、prompt 979203、decode_steps 300；以 wall158 得聚合 339.23 TFLOPS、每 die84.81，算得 25.2%/26.6%/28.7% 三个分母口径。`run.log` 打印 wall157 s、指标 JSON 取158 s，1 s 差异仍未解释。
-- 证据为 `peak.json`、原始 terminal 指标与报告重算；属于单次聚合与实测摘要，无独立复跑或 profiler 硬件计数器。
+- terminal 原始输入/输出为 300 条、prompt 979203、decode 300；以 wall158 得聚合 339.23 TFLOPS、每 die84.81，算得 25.2%/26.6%/28.7% 三个分母口径。`run.log` 打印 wall157 s、指标 JSON 取158 s，1 s 差异仍未解释。
+- **工具复算（2026-12-24）**：用修正后的 `collect_metrics.py` 对 300 条 `terminal300_wall_out.jsonl`、`power_terminal.csv`、wall158、replicas4 重算，MFU 相关字段为 `tflops_aggregate=339.2`、`tflops_per_die=84.8`、`mfu_per_die_vs_measured_peak=0.266`、`peak_tflops_ref=319.3`，与修正后的 `evidence/metrics_terminal.json` 一致（该旧输入变体的延迟/TTFT 与正式 timing 产物不同，本次只改 MFU 分母）。
+- **交付机检（2026-12-24）**：`flora_npu_delivery/tools/check_metrics.py` 中“MFU（每 die，最新分母319.3）”与“MFU 分母(TFLOPS)”两项均 PASS；全检仍为 PASS 8 / FAIL 1 / MISSING 2，余项是长稳轮数和 8 die 证据缺失，与本条 MFU 整改无关，不能写“交付全检通过”。
+- 证据为 `peak.json`、原始 terminal 指标与报告重算；属于单次聚合与实测摘要，无独立 NPU 复跑或 profiler 硬件计数器。
+- 旧 `采集脚本默认337`、`metrics_terminal=0.252/337`、`metrics_rubric=0.014/337`、活跃报告 `25.2%/1.4%` 的残洞已修；原始逐次基准与 wall 1 s 差异仍未闭环。
 
 ## Limits
 
 - 仍然只是估算：FLOPs 未计 attention O(S²)（报告称<2%，非 profiler 计数），wall 158 s 含加载/合并/CPU 空转；不是 INT8 峰值利用率、厂商标称峰值或稳态纯计算效率。
 - 319.3 只是三个形状里的最高中位 BF16 稠密 GEMM 代理，不是绝对硬件极值；terminal 实际部署是 W8A8 MLP+单 token 约束解码，分子/分母口径需随之注明。
-- 整改未闭环：`metrics_terminal.json` 仍是 `0.252/337.0`，rubric JSON 是 `0.014/337.0`，`collect_metrics.py` 默认 337 且帮助文字仍说 8192³，若干旧报告/CHANGES 仍保留旧值；16384³ 迭代数不一致。
-- 因此本条 `draft`，先同步生成脚本/JSON/文档并补原始逐次基准，再升格；不能说“MFU 提升了 1.4 个百分点”。
+- 仍未补齐 16384³ `iters=10` 与文字30次的矛盾、逐次 log/基准脚本/warmup 记录；`run.log` wall157 与 JSON158 的 1 s 差异未解释。没有新跑 NPU 基准，不能事后伪造这组原始证据。
+- 个别日期较早的审计/历史快照仍保留旧 337 或“待更正”原文作为当时追溯；当前活跃工具/指标/报告/CHANGES §30 已更正，但若要声称“仓库和历史归档零旧值”仍不成立。
+- 因此仍为 `draft`：报告与工具口径已统一到 319.3，可复审当前整改；待原始逐次基准/差异解释补齐后再考虑升格；不能说“MFU 提升了1.4个百分点”。
