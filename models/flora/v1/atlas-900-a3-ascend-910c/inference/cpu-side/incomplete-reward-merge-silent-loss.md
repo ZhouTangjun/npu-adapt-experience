@@ -2,8 +2,8 @@
 type: Experience
 kind: fix
 id: flora/v1/atlas-900-a3-ascend-910c/inference/cpu-side/incomplete-reward-merge-silent-loss
-title: Rewarder 并行合并只产出 98/111 却 exit 0，按期望 ID 补跑已生效但仍有覆盖残洞
-summary: 某个副本因设备占用 OOM 没产出分片时，旧合并直接跳过缺片并打印 98/111、errors 0、exit 0；新驱动按 order.txt 校验期望 ID、缺 13 条自动补跑并到 111/111。但旧 error 行可覆盖补跑成功、非缺件合并失败仍可能 exit 0，故本条只标 draft。
+title: Rewarder 并行合并缺 13/111 却 exit 0：期望 ID 对账、补跑与结果过滤修复（合成回归通过，待 NPU 复跑）
+summary: 某副本因设备占用 OOM 没产出分片时，旧合并直接跳过缺片并打印 98/111、errors 0、exit 0。后续补跑版又被发现把原始 repair_shard 任务行与旧 error 行当结果，可能误报 111/111；2026-12-24 收窄结果匹配、过滤旧错误、传播合并失败并补齐补跑设备/上限，CPU mock 控制面回归通过，修订版尚未 NPU 复跑，仍为 draft。
 model: flora
 version: v1
 target: atlas-900-a3-ascend-910c
@@ -20,7 +20,7 @@ stack_driver: 26.0.rc1
 stack_torch: "2.11.0"
 stack_torch_npu: "2.11.0"
 stack_framework: Transformers 5.22.1
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 ## Context
@@ -33,24 +33,27 @@ updated: 2026-12-23
 
 - 分片文件存在/记录的 `errors=0` 不等于覆盖了全部输入；只要某 replica 在启动阶段失败，它就会缺失整个 out 文件。当旧合并把“看到的错误行数”为 0 当成功，就制造了静默丢单。
 - 完整性不变量应是：最终 ID 集合（来自稳定 `order.txt`）减去成功记录 ID 集合为空。缺失的 ID 应从期望订单重新取原任务，不能在合并阶段用文件数推断。
-- 旧错不在 NPU 生成，而在主控侧的合并/退出码/对账。只修“缺件补跑”也不足以写 verified：下面 Limits 列出的后处理顺序与设备选择仍可能让成功记录被覆盖或补跑用错 die。
+- 旧错不在 NPU 生成，而在主控侧的合并/退出码/对账。只补“期望 ID 差集 + 缺件补跑”仍然不够：继续审计发现 `repair*.jsonl` 这个宽 glob 会把补跑**输入** `repair_shard.jsonl` 也读进结果；原始任务行只有 `id`、没有 `error`，因此会被当作成功，而且排序在 `repair1.jsonl` 之后，可能覆盖真正带 score 的补跑结果。旧 error 行又在成功行之后追加，同样可能把补跑成功重新标成 error。
+- 因此此前根据旧 `do_merge` 得出的“补跑后 111/111”不能当作有效的带分结果证明；它可能只是数到了原始任务行。修复必须同时约束结果文件集合、错误行覆盖顺序、退出码与补跑参数。
 
 ## Change
 
-- `tools/rewarder_parallel.sh` 新增 `order.txt` 期望集与 `out*/repair*` 实际成功 ID 集的差集检查；缺失打印 `!! INCOMPLETE` 并以 **exit 3** 报缺，非 resume 启动时清理旧 `repair*/missing.txt`。
-- 对缺失 ID 用原订单任务启动单副本补跑，`repair_round` 轮换设备，最多 N 轮，墙钟包含补跑；仍缺则 **exit 4**。正常分片合并后也与期望 ID 对账。
-- 这是截至 12-15 的脚本状态（§39 的修复在 12-11、§42 的设备基址在 12-15）；以下残洞未在本条 PR 中修复，不能当“完整性已完全修复”。
+- 保留 `order.txt` 期望集与成功 ID 集对账：缺失打印 `!! INCOMPLETE` 并以 **exit 3** 报缺；自动补跑，仍缺则 **exit 4**。
+- **2026-12-24 合并修复**：结果只接受形如 `out<数字>.jsonl` 与 `repair<数字>.jsonl` 的文件，排除 `repair_shard.jsonl` 等输入；成功已存在的 id 不再输出其旧 error 行，只给仍未解决的期望 id 写 error；非“缺件(3)”的合并失败（例如 order 缺失、Python 异常）直接传播非零退出，不再落入补跑后返回 0。
+- **补跑参数统一**：每一轮补跑按 `pick_dev` 取完整 `DIES_PER_REPLICA` 设备组并传 `--devices "$DIES_PER_REPLICA"`；传入 `--limit`，所以 smoke cap 不会被补跑悄悄绕过。设备列表的基址/范围校验与生产入口串联由另一条设备选择经验负责。
+- 这是本地适配脚本的修订；公开 PR 只记录经验与验证结果，不携带适配源码。修订版尚未在实际 NPU 上复跑。
 
 ## Verification
 
-- 故障注入 run：terminal 8 副本从 98/111、缺 13 条 → 补跑 13 条 → **111/111、exit 0、145 s**；dense 同路径缺 13 → **111/111、exit 0、1118 s**。
-- 12-15 另一轮 7 副本 96/111 补 15 条、8 副本 98/111 补 13 条、dense 96/111 补 15 条，均到 111/111；12-15 晚的 8 副本 97/111 补到 111/111（111 s）；设备列表排除 local1 的 7 副本 80 s、111/111、零补跑。
-- 这些数字证明“有期望 ID 差集且缺片可补”的主路径有效；不代表当前脚本所有失败模式安全。证据为原始控制台/补跑日志与报告，无独立复跑。
+- 真实故障注入记录确实观察到：8 副本缺 1 个分片的 13 条，旧合并仍打印 **98/111、errors 0、exit 0**；这是缺失/静默成功的原始动机。
+- **撤回旧验证**：此前记录的“补 13→111/111、exit 0、145 s（dense 1118 s）”等补跑后成功数不能证明 111 条都带有效 score。按旧 `do_merge` 的 glob，`repair_shard.jsonl` 的原始任务行会被当作成功，因此这些完成数可能被污染；本 PR 不再用它们证明修复有效。
+- **2026-12-24 CPU mock 控制面回归（通过）**：`tools/tests/test_rewarder_parallel_mock.sh` 用真实 Bash 执行 `rewarder_parallel.sh`、真实 Python 做 JSON/glob/对账，只把 NPU worker 替换为确定性的 mock。4 个任务、2 副本×2 die：初始让 `b` 返回 error，首次合并得到 `merged 3/4, errors 1` 并 exit 3；补跑后 `merged 4/4, errors 0`、exit 0，最终 4 条都有 `score/job_s`，不再含原始任务行或 `b` 的旧 error。另验证：order 缺失的非缺件合并错误 exit 1；`FLORA_JOBS_PER_REPLICA=1` 时补跑也受限，仍有缺项则 exit 4，不会假成功。全套 5 组断言通过（同时覆盖设备列表/入口的部分见另一条经验）。
+- 这些是新修订代码的**离线控制面证据**，不等价于真实 NPU 模型产分的端到端复跑。
 
 ## Limits
 
-- **仍会静默丢分**：`do_merge` 先把成功记录写 OUT，再将所有原始 error 行追加到末尾；同一 job 补跑成功后旧 error 行仍在后。下游 `_index` 使用后行覆盖前行的字典推导，会把该 id 最终记为 error/None；此时可能打印 `merged 111/111, errors 1` 却 exit 0。
-- 非缺件型的合并失败（如 order 缺失、OUT 不可写）可能跳过补跑分支并使 `rc` 最终仍为 0；需要单独修控制流和回归。
-- 补跑仍用 `repair_round % N` 与 `--devices 1`，不遵循 `FLORA_DEV_BASE/LIST` 或 `DIES_PER_REPLICA`；`FLORA_JOBS_PER_REPLICA` 的 `--limit` 只作用于首轮主流程，补跑不传 `--limit`，因此 smoke 上限可被补跑绕过。
-- resume 模式会保留旧 `repair*.jsonl`/`missing.txt`，而合并 glob 会把旧 repair 一并纳入；启动清理只在非 resume 分支执行，这是另一条待补的恢复残洞。
-- 因此本条只标 draft，适合作为未来“完整性不变量修复”的经验骨架；不应被视为已解决，也不应把 `merged 111/111` 当完整成功。
+- 当前主要限制是**修订后尚未做真实 NPU 端到端复跑**：mock 证明控制面在注入缺项/旧 error/原始输入泄漏时的行为，不证明真实 Rewarder 经过补跑 1:1 产分、下游 `annot_to_reward` 使用合并结果时没有别的字段/协议问题。
+- `FLORA_JOBS_PER_REPLICA` 是每副本上限；如果上限让任务总数无法覆盖，补跑受限后最终必须返回 exit 4，这是有意行为，不应把它当全量成功。
+- resume 会复用既有编号结果，旧 error 行会被成功集合过滤，`repair_shard.jsonl` 也不再被误读；但 resume 与真实 NPU 组合尚未端到端验证。
+- 作业 worker 自己若错误地输出只有 `id` 没有 `error` 的原始任务行，仍会被协议视为成功；控制面只能修结果文件与错误优先级，不能替模型产物做字段内容校验。
+- 因此仍标 `draft`。下一步必须在真实 NPU 上复跑缺片/补跑场景，检查最终 OUT 的每个期望 id 都有 score、无原始任务行、下游无 error/None、退出码符合预期，再考虑升格；不得沿用旧的补跑后 111/111 作为证明。
