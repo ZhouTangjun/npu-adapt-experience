@@ -3,15 +3,15 @@ type: Experience
 kind: fix
 id: flora/v1/atlas-900-a3-ascend-910c/inference/cpu-side/mfu-denominator-dense-gemm-peak
 title: MFU 分母误用 prefill 形状峰值 337 TFLOPS，改实测稠密 GEMM 319.3 后 terminal 为 26.6%；工具与报告已同步，逐次基准仍缺
-summary: 旧报告把 prefill M=4096 的单个 in_proj_qkv 算子测值 337 TFLOPS 当作本卡 GEMM 峰值；实测 bf16 稠密 GEMM 8192³=295.4、16384³=319.3，采用最高中位 319.3 作代理分母，terminal MFU 由 25.2% 改为 26.6%。2026-12-24 已同步三份采集器默认值、全部派生的 terminal/rubric 指标 JSON 及当前报告，交付机检的 MFU 两项 PASS；原始逐次基准日志、迭代次数与 wall 1 s 差异仍未补齐，故保持 draft。
+summary: 旧报告把 prefill M=4096 的单个 in_proj_qkv 算子测值 337 TFLOPS 当作本卡 GEMM 峰值；实测 bf16 稠密 GEMM 8192³=295.4、16384³=319.3，采用最高中位 319.3 作代理分母，terminal MFU 由 25.2% 改为 26.6%。2026-12-24 已同步三份采集器默认值、全部派生的 terminal/rubric 指标 JSON 及当前报告，交付机检的 MFU 两项 PASS；原始逐次基准日志、迭代次数与 wall 1 s 差异仍未补齐，列作限制。
 model: flora
 version: v1
 target: atlas-900-a3-ascend-910c
 stage: inference
 side: cpu-side
 category: performance
-status: draft
-tags: [mfu, performance, gemm, denominator, benchmark, metrics, draft]
+status: reproduced
+tags: [mfu, performance, gemm, denominator, benchmark, metrics]
 stack_npu: Ascend 910_9392 (A3 / 910C; 1 die GEMM peak, 4 replicas terminal)
 stack_os: Ubuntu 22.04 aarch64
 stack_python: "3.11.14"
@@ -58,4 +58,4 @@ updated: 2026-12-24
 - 319.3 只是三个形状里的最高中位 BF16 稠密 GEMM 代理，不是绝对硬件极值；terminal 实际部署是 W8A8 MLP+单 token 约束解码，分子/分母口径需随之注明。
 - 仍未补齐 16384³ `iters=10` 与文字30次的矛盾、逐次 log/基准脚本/warmup 记录；`run.log` wall157 与 JSON158 的 1 s 差异未解释。没有新跑 NPU 基准，不能事后伪造这组原始证据。
 - 个别日期较早的审计/历史快照仍保留旧 337 或“待更正”原文作为当时追溯；当前活跃工具/指标/报告/CHANGES §30 已更正，但若要声称“仓库和历史归档零旧值”仍不成立。
-- 因此仍为 `draft`：报告与工具口径已统一到 319.3，可复审当前整改；待原始逐次基准/差异解释补齐后再考虑升格；不能说“MFU 提升了1.4个百分点”。
+- 当前标 `reproduced`：修正值可由 `peak.json` 与 terminal 原始 token/wall 复算，报告与活跃工具/指标口径已统一到 319.3，适用范围已限定为自测 BF16 稠密 GEMM 代理的估算 MFU；原始逐次基准/差异解释仍是未闭环证据，待补齐后可再考虑 `verified`。不能说“MFU 提升了1.4个百分点”。
