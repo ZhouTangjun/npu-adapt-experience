@@ -20,7 +20,7 @@ stack_driver: 26.0.rc1
 stack_torch: "2.11.0"
 stack_torch_npu: "2.11.0"
 stack_framework: Transformers 5.22.1; custom npu_engine
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 ## Context
@@ -49,6 +49,7 @@ updated: 2026-12-22
 - 负向对照：**不合并**、只把同一作业 1 的 6 行加宽运行 150 步，也在第 7 步同一 token 翻转（90/900 对齐，10%）。这说明至少该作业的翻转来自 batch 与单行的数值差异，不是 concat 独有缺陷；但只有单作业对照，不能外推为所有合并数值等价。
 - 同 job 批宽探针（W8A8、12 步去前 2 步）：1/3/6 行每步 **124.3/129.3/132.0 ms**，折合每序列 **124.3/43.1/22.0 ms**；这只是同 prompt 加宽，不是跨任务合并的端到端收益。另一旧 `rubric_batch_scaling.log` 在 6 行处 `NameError`，6 行数据取自有字段的受控脚本。
 - 证据为原始贡献者探针日志与 JSONL 重算；无独立复跑、无 rubric 分数级 A/B、无 GT、无端到端墙钟。
+- **2026-12-24 复核**：生产 `rewarder/batch_utils` 仍没有跨任务 cache 合并入口；证据目录只有早期 probe 日志/脚本，没有新的生产实现、分数级对照或端到端墙钟。当前可用 CPU 环境无 NPU，也不能补原栈的 rubric 分数 A/B。因此保持 draft；该 PR 不能以现有探针升格，后续需先解决“不合并的同批宽对照也发散”的数值稳定性，再做生产集成。
 
 ## Limits
 
