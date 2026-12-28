@@ -21,7 +21,7 @@ EXAMPLE = TARGET + "/training/cpu-side/mmcv-cuda0-literal-check-use-torchrun.md"
 
 class ModelVersionTests(unittest.TestCase):
     def test_version_numbers_need_no_release_format(self) -> None:
-        for slug in ("v1", "2.0", "modelv3", "r1", "v1+custom.demo.r2"):
+        for slug in ("v1", "2.0", "modelv3", "r1", "custom.parking.r1", "v1+custom.demo.r2"):
             self.assertIsNotNone(VERSION_RE.fullmatch(slug))
         for slug in ("", "unknown", "unversioned"):
             self.assertIsNone(VERSION_RE.fullmatch(slug))

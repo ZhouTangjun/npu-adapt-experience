@@ -24,7 +24,7 @@ FIELDS = {"type", "kind", "id", "title", "summary", "model", "version", "target"
 MODEL_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 TARGET_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 VERSION_RE = re.compile(r"^(?=.*[0-9])[a-z0-9][a-z0-9._+-]*$")
-REQUIRED_ROOT_FILES = ("README.md", "LICENSE", "NOTICE", "TAXONOMY.md", "CONTRIBUTING.md", "docs/COMMIT_CONVENTIONS.md", "docs/MERGE_POLICY.md", ".github/workflows/validate.yml", ".github/workflows/policy.yml", "scripts/validate_repo.py", "scripts/check_pr_issue_link.py", "tests/test_validate_repo.py")
+REQUIRED_ROOT_FILES = ("AGENTS.md", ".github/pull_request_template.md", "README.md", "LICENSE", "NOTICE", "TAXONOMY.md", "CONTRIBUTING.md", "docs/COMMIT_CONVENTIONS.md", "docs/MERGE_POLICY.md", ".github/workflows/validate.yml", ".github/workflows/policy.yml", "scripts/validate_repo.py", "scripts/check_pr_issue_link.py", "tests/test_validate_repo.py")
 SECRET_PATTERNS = (("GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")), ("AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")), ("OpenAI-style key", re.compile(r"\bsk-[A-Za-z0-9_-]{32,}\b")), ("private key", re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")))
 PRIVATE_INFO_PATTERNS = (
     ("email address", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
@@ -560,7 +560,7 @@ def validate_repo(root: str | os.PathLike[str]) -> list[str]:
             v = version_dir.name
             prefix = display(version_dir, root_path)
             if not VERSION_RE.fullmatch(v):
-                errs.append(f"{prefix}: expected a model version number in the directory name")
+                errs.append(f"{prefix}: expected a numbered model or custom engineering version in the directory name")
             if not (version_dir / "index.md").is_file():
                 errs.append(f"{prefix}/index.md: missing")
             meta_path = version_dir / "metadata.json"
