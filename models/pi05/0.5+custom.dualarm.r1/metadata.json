@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "model": {
+    "slug": "pi05",
+    "name": "openpi π0.5"
+  },
+  "version": {
+    "slug": "0.5+custom.dualarm.r1",
+    "official_release": false,
+    "upstream_version": "0.5",
+    "custom_suffix": "custom.dualarm.r1",
+    "base_verified": true
+  },
+  "targets": {
+    "atlas-900-a3-ascend-910c": {
+      "display": "Atlas 900 A3 SuperPoD / Ascend 910C"
+    }
+  }
+}
