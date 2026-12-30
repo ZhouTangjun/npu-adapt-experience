@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "model": {
+    "slug": "cosmos-predict",
+    "name": "Cosmos-Predict2.5"
+  },
+  "version": {
+    "slug": "2.5-2b"
+  },
+  "targets": {
+    "atlas-900-a3-ascend-910c": {
+      "display": "Atlas 900 A3 SuperPoD / Ascend 910C"
+    }
+  }
+}

@@ -340,6 +340,79 @@ class ValidatorTests(unittest.TestCase):
             f.write("\n<!-- [click](https://example.com/page) -->\n")
         self.assertTrue(any("hidden hyperlink is forbidden" in e for e in self.errors()))
 
+    def test_non_markdown_files_in_leaf_are_rejected(self) -> None:
+        leaf = TARGET + "/training/cpu-side"
+        detail = "unexpected experience-directory artifact (allowed: index.md and experience .md files)"
+        for name in ("shot.png", "notes.txt", "helper.py"):
+            (self.root / leaf / name).write_text("x\n", encoding="utf-8", newline="\n")
+        errs = self.errors()
+        for name in ("shot.png", "notes.txt", "helper.py"):
+            self.assertIn(f"{leaf}/{name}: {detail}", errs)
+
+    def test_illegal_side_directory_is_rejected(self) -> None:
+        detail = "unexpected stage-level artifact (allowed: index.md, cpu-side, npu-side)"
+        created = []
+        for stage in ("training", "inference"):
+            rel = f"{TARGET}/{stage}/gpu-side"
+            path = self.root / rel
+            path.mkdir()
+            (path / "notes.txt").write_text("x\n", encoding="utf-8", newline="\n")
+            created.append(rel)
+        errs = self.errors()
+        for rel in created:
+            self.assertIn(f"{rel}: {detail}", errs)
+            self.assertIn(f"{rel}/notes.txt: {detail}", errs)
+
+    def test_non_index_file_in_stage_directory_is_rejected(self) -> None:
+        rel = TARGET + "/inference/notes.txt"
+        (self.root / rel).write_text("x\n", encoding="utf-8", newline="\n")
+        self.assertIn(
+            f"{rel}: unexpected stage-level artifact (allowed: index.md, cpu-side, npu-side)",
+            self.errors(),
+        )
+
+    def test_nested_subdirectory_in_leaf_is_rejected(self) -> None:
+        rel = TARGET + "/training/npu-side/nested"
+        nested = self.root / rel
+        nested.mkdir()
+        (nested / "notes.txt").write_text("x\n", encoding="utf-8", newline="\n")
+        detail = "unexpected experience-directory artifact (allowed: index.md and experience .md files)"
+        errs = self.errors()
+        self.assertIn(f"{rel}: {detail}", errs)
+        self.assertIn(f"{rel}/notes.txt: {detail}", errs)
+
+    def test_unexpected_files_at_intermediate_levels_are_rejected(self) -> None:
+        (self.root / "models/extra.txt").write_text("x\n", encoding="utf-8", newline="\n")
+        (self.root / "models/flashocc/extra.txt").write_text("x\n", encoding="utf-8", newline="\n")
+        (self.root / VERSION / "extra.md").write_text("x\n", encoding="utf-8", newline="\n")
+        extra_dir = self.root / VERSION / "attachments"
+        extra_dir.mkdir()
+        (extra_dir / "shot.png").write_text("x\n", encoding="utf-8", newline="\n")
+        errs = self.errors()
+        self.assertIn("models/extra.txt: unexpected file at bundle root", errs)
+        self.assertIn("models/flashocc/extra.txt: unexpected file in model directory", errs)
+        self.assertIn(
+            f"{VERSION}/extra.md: unexpected version-level file (profiles/reports are not allowed)",
+            errs,
+        )
+        detail = "unexpected version-level directory (profiles/reports are not allowed)"
+        self.assertIn(f"{VERSION}/attachments: {detail}", errs)
+        self.assertIn(f"{VERSION}/attachments/shot.png: {detail}", errs)
+
+    def test_hidden_directories_stay_unreported(self) -> None:
+        hidden_model = self.root / "models/.hidden"
+        hidden_model.mkdir()
+        (hidden_model / "notes.txt").write_text("x\n", encoding="utf-8", newline="\n")
+        hidden_version = self.root / "models/flashocc/_draft"
+        hidden_version.mkdir()
+        (hidden_version / "notes.txt").write_text("x\n", encoding="utf-8", newline="\n")
+        hidden_target = self.root / VERSION / "_cache"
+        hidden_target.mkdir()
+        (hidden_target / "notes.txt").write_text("x\n", encoding="utf-8", newline="\n")
+        errs = self.errors()
+        for token in (".hidden", "_draft", "_cache"):
+            self.assertFalse(any(token in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()
