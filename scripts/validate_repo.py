@@ -499,6 +499,48 @@ def check_okf(root: Path) -> list[str]:
     return errs
 
 
+def _skipped_dir(path: Path) -> bool:
+    """Model and version discovery ignore directories whose names start with '.' or '_'."""
+    return path.is_dir() and path.name.startswith((".", "_"))
+
+
+def _flag_tree(errs: list[str], root: Path, entry: Path, detail: str) -> None:
+    errs.append(f"{display(entry, root)}: {detail}")
+    if entry.is_dir() and not entry.is_symlink():
+        for child in sorted(entry.rglob("*")):
+            errs.append(f"{display(child, root)}: {detail}")
+
+
+def _check_stage_layout(tdir: Path, root: Path) -> list[str]:
+    """Allow only stage directories and Markdown experiences below a hardware target.
+
+    index.md may be absent at the stage level; leaf index.md is required.
+    """
+    errs: list[str] = []
+    stage_detail = "unexpected stage-level artifact (allowed: index.md, cpu-side, npu-side)"
+    leaf_detail = "unexpected experience-directory artifact (allowed: index.md and experience .md files)"
+    for stage in STAGES:
+        stage_dir = tdir / stage
+        if stage_dir.is_dir():
+            for entry in sorted(stage_dir.iterdir()):
+                if entry.name == "index.md" and entry.is_file():
+                    continue
+                if entry.name in SIDES and entry.is_dir():
+                    continue
+                _flag_tree(errs, root, entry, stage_detail)
+        for side in SIDES:
+            leaf = stage_dir / side
+            if not (leaf / "index.md").is_file():
+                errs.append(f"{display(leaf, root)}/index.md: missing")
+            if not leaf.is_dir():
+                continue
+            for entry in sorted(leaf.iterdir()):
+                if entry.is_file() and entry.suffix == ".md":
+                    continue
+                _flag_tree(errs, root, entry, leaf_detail)
+    return errs
+
+
 def check_public_boundary(root: Path) -> list[str]:
     errs: list[str] = []
     skip = {".git", "__pycache__", ".venv", "node_modules"}
@@ -600,7 +642,14 @@ def validate_repo(root: str | os.PathLike[str]) -> list[str]:
             target_dirs = sorted(p for p in version_dir.iterdir() if p.is_dir() and not p.name.startswith((".", "_")))
             if set(targets) != {p.name for p in target_dirs}:
                 errs.append(f"{prefix}/metadata.json: targets keys must match target directories")
+            version_dir_detail = "unexpected version-level directory (profiles/reports are not allowed)"
             for p in sorted(version_dir.iterdir()):
+                if _skipped_dir(p):
+                    continue
+                if p.is_dir():
+                    if p.name not in targets:
+                        _flag_tree(errs, root_path, p, version_dir_detail)
+                    continue
                 if p.is_file() and p.name not in {"metadata.json", "index.md"}:
                     errs.append(f"{display(p, root_path)}: unexpected version-level file (profiles/reports are not allowed)")
             for tname, tdata in targets.items():
@@ -615,13 +664,12 @@ def validate_repo(root: str | os.PathLike[str]) -> list[str]:
                 if not (tdir / "index.md").is_file():
                     errs.append(f"{display(tdir, root_path)}/index.md: missing")
                 for p in sorted(tdir.iterdir()):
-                    if p.name not in {"index.md", *STAGES}:
-                        errs.append(f"{display(p, root_path)}: unexpected target-level artifact")
-                for stage in STAGES:
-                    for side in SIDES:
-                        leaf = tdir / stage / side
-                        if not (leaf / "index.md").is_file():
-                            errs.append(f"{display(leaf, root_path)}/index.md: missing")
+                    if p.name == "index.md" and p.is_file():
+                        continue
+                    if p.name in STAGES and p.is_dir():
+                        continue
+                    errs.append(f"{display(p, root_path)}: unexpected target-level artifact")
+                errs.extend(_check_stage_layout(tdir, root_path))
             for rel in actual:
                 parts = Path(rel).parts
                 if len(parts) != 4:
