@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "model": {
+    "slug": "deepseek-v4-1-flash",
+    "name": "DeepSeek-V4.1-Flash"
+  },
+  "version": {
+    "slug": "1017-w8a8"
+  },
+  "targets": {
+    "atlas-900-a3-ascend-910c": {
+      "display": "Atlas 900 A3 SuperPoD / Ascend 910C"
+    }
+  }
+}
